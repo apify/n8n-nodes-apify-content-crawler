@@ -26,7 +26,7 @@ jobs:
       deployment: false
 
     steps:
-      # The tag's code runs with the token below, so it has to be code that already went through master.
+      # The tag's code runs in the same job as the token below, so it has to be code that already went through master.
       - name: Check that the tag is on master
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,18 +39,9 @@ jobs:
             exit 1
           fi
 
-      - name: Get Open Source Release Bot token
-        id: app-token
-        uses: apify/actions/get-github-app-token@fdcde7e606040a4668377b94402d43f37acd5b19 # v1.15.0
-        with:
-          app: apify-open-source-release-bot
-          permissions: |
-            contents: write
-
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          token: ${{ steps.app-token.outputs.token }}
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
 
@@ -74,11 +65,6 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Configure Git
-        run: |
-          git config --global user.name "Apify Release Bot"
-          git config --global user.email "noreply@apify.com"
-
       - name: Extract release version
         id: get_version
         env:
@@ -93,20 +79,22 @@ jobs:
           echo "Updating package.json to version $VERSION"
           npm version "$VERSION" --no-git-tag-version
 
+      # Fetched only now, so that the token is not on disk while the dependencies are installed and the build and tests run.
+      - name: Get Open Source Release Bot token
+        id: app-token
+        uses: apify/actions/get-github-app-token@fdcde7e606040a4668377b94402d43f37acd5b19 # v1.15.0
+        with:
+          app: apify-open-source-release-bot
+          permissions: |
+            contents: write
+
       - name: Commit version update
-        run: |
-          git add package.json package-lock.json
-          if ! git diff --staged --quiet; then
-            echo "Target branch for push: $TARGET_BRANCH"
-            git commit -m "chore(release): set version to $VERSION [skip ci]"
-            echo "Pushing version update to branch: $TARGET_BRANCH"
-            git push origin HEAD:"refs/heads/$TARGET_BRANCH"
-          else
-            echo "No changes to commit in package.json or package-lock.json for version update."
-          fi
-        env:
-          TARGET_BRANCH: ${{ inputs.target-branch }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        uses: apify/actions/signed-commit@62f09e2456d6bfab33891dc37a604c67aeb98298 # v1.10.0
+        with:
+          message: "chore(release): set version to ${{ env.VERSION }} [skip ci]"
+          add: 'package.json package-lock.json'
+          github-token: ${{ steps.app-token.outputs.token }}
+          branch: ${{ inputs.target-branch }}
 
       - name: Publish to npm
         run: |
